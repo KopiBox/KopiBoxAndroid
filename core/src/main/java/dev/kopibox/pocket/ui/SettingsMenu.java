@@ -31,12 +31,12 @@ public final class SettingsMenu {
         return panelY(windowHeight) + 88.0f;
     }
 
-    public static float fullscreenY(int windowHeight) {
+    public static float playerNameY(int windowHeight) {
         return volumeY(windowHeight) + BUTTON_HEIGHT + BUTTON_GAP;
     }
 
     public static float backY(int windowHeight) {
-        return fullscreenY(windowHeight) + BUTTON_HEIGHT + BUTTON_GAP;
+        return playerNameY(windowHeight) + BUTTON_HEIGHT + BUTTON_GAP;
     }
 
     public static boolean contains(float mouseX, float mouseY,

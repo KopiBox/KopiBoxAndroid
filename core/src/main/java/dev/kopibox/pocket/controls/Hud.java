@@ -20,6 +20,7 @@ import java.util.Set;
  *   <li>{@code MINE} - right click (break the block under the cursor)</li>
  *   <li>{@code INV} - the E key (open/close the inventory)</li>
  *   <li>{@code PAUSE} - the Escape key (open/close the pause menu)</li>
+ *   <li>{@code CHAT} - the T key (chat / slash commands), anchored top-right</li>
  *   <li>{@code DBG} - the F3 key (debug overlay), anchored top-right</li>
  * </ul>
  *
@@ -31,7 +32,7 @@ public final class Hud {
 
     /** Identifies a virtual HUD button. */
     public enum Button {
-        W, A, S, D, PLACE, MINE, INV, PAUSE, DBG, NONE
+        W, A, S, D, PLACE, MINE, INV, PAUSE, CHAT, DBG, NONE
     }
 
     private static final float PAD_SIZE = 76.0f;
@@ -40,6 +41,7 @@ public final class Hud {
     private static final float ACTION_SIZE = 84.0f;
     private static final float ACTION_GAP = 10.0f;
     private static final float DBG_WIDTH = 64.0f;
+    private static final float CHAT_WIDTH = 72.0f;
     private static final float DBG_HEIGHT = 40.0f;
 
     /** Rectangles per button: {x, y, width, height}. */
@@ -76,8 +78,10 @@ public final class Hud {
         rects.put(Button.INV, new float[]{actionLeftX, actionBottomY, ACTION_SIZE, ACTION_SIZE});
         rects.put(Button.PAUSE, new float[]{actionRightX, actionBottomY, ACTION_SIZE, ACTION_SIZE});
 
-        // Debug toggle: small button anchored top-right.
+        // Chat and debug toggles: small buttons anchored top-right.
         rects.put(Button.DBG, new float[]{width - MARGIN - DBG_WIDTH, MARGIN, DBG_WIDTH, DBG_HEIGHT});
+        rects.put(Button.CHAT, new float[]{
+                width - MARGIN - DBG_WIDTH - PAD_GAP - CHAT_WIDTH, MARGIN, CHAT_WIDTH, DBG_HEIGHT});
     }
 
     /** Returns the HUD button containing the given virtual point. */

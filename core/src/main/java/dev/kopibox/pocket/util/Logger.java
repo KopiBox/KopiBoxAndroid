@@ -6,6 +6,7 @@ public final class Logger {
     private Logger() {}
     public static void info(String msg, Object... args) { Gdx.app.log("KopiBox", format(msg, args)); }
     public static void warn(String msg, Object... args) { Gdx.app.log("KopiBox", "WARN: " + format(msg, args)); }
+    public static void warn(String msg, Throwable t) { Gdx.app.error("KopiBox", "WARN: " + msg, t); }
     public static void error(String msg, Object... args) { Gdx.app.error("KopiBox", format(msg, args)); }
     public static void error(String msg, Throwable t) { Gdx.app.error("KopiBox", msg, t); }
     public static void debug(String msg, Object... args) { Gdx.app.debug("KopiBox", format(msg, args)); }

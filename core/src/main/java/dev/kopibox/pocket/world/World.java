@@ -236,4 +236,40 @@ public final class World {
     }
     public static int tileIndex(float worldCoordinate) { return (int) Math.floor(worldCoordinate / TILE_SIZE); }
     public void applyBlock(int tileX, int tileY, BlockType type) { if (!isWithinBounds(tileX, tileY)) return; blocks[tileX - MIN_X][tileY - MIN_Y] = type == null ? BlockType.AIR : type; }
+
+    /** @return a compact snapshot of all blocks, for LAN world sync. */
+    public byte[] encodeSnapshotBytes() {
+        byte[] snapshot = new byte[WIDTH * HEIGHT];
+        int index = 0;
+        for (int tileY = MIN_Y; tileY <= MAX_Y; tileY++) {
+            for (int tileX = MIN_X; tileX <= MAX_X; tileX++) {
+                snapshot[index++] = (byte) blockAt(tileX, tileY).ordinal();
+            }
+        }
+        return snapshot;
+    }
+
+    /** @return a world populated from a world snapshot. */
+    public static World fromSnapshotBytes(byte[] snapshot) {
+        World world = new World();
+        world.applySnapshotBytes(snapshot);
+        return world;
+    }
+
+    /** Replaces all blocks with those in a world snapshot. */
+    public void applySnapshotBytes(byte[] snapshot) {
+        if (snapshot == null || snapshot.length != WIDTH * HEIGHT) {
+            throw new IllegalArgumentException("Invalid world snapshot length.");
+        }
+        int index = 0;
+        for (int tileY = MIN_Y; tileY <= MAX_Y; tileY++) {
+            for (int tileX = MIN_X; tileX <= MAX_X; tileX++) {
+                int ordinal = snapshot[index++] & 0xFF;
+                if (ordinal >= BLOCK_TYPES.length) {
+                    throw new IllegalArgumentException("Invalid block in world snapshot.");
+                }
+                blocks[tileX - MIN_X][tileY - MIN_Y] = BLOCK_TYPES[ordinal];
+            }
+        }
+    }
 }

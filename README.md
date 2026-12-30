@@ -32,11 +32,14 @@
 * **📱 Mobile-First Controls & Feedback:**
   * On-screen touch controls and HUD (`Hud`).
   * Native Android vibration/haptics support when interacting with blocks (`AndroidHaptics`).
+  * `sensorLandscape`, keep-screen-awake wakelock, and a pixel-art launcher icon derived from the game's own sprites.
+  * Automatic world/player save every 30 seconds, in addition to saving on pause and exit.
 * **✨ Visuals & Audio:**
   * Custom bitmap font rendering (`BitmapFont`) and animated player sprites (`idle`, `walk1`, `walk2`, `interact`).
   * Dynamic particle effects for block breaking and world interactions (`ParticleSystem`).
   * Sound effects for breaking, placing, jumping, and taking damage (`SoundManager`).
-* **💬 In-Game UI & Chat:** Built-in chat overlay (`Chat`), pause menu (`PauseMenu`), and settings configuration (`SettingsMenu`).
+* **💬 In-Game UI & Chat:** Built-in chat overlay (`Chat`) with native text input, slash commands (`/help`, `/gamemode`, `/give`, `/tp`, `/clearinventory`, `/op`, `/deop`, `/stop`), pause menu (`PauseMenu`), and settings configuration (`SettingsMenu`).
+* **🌐 LAN Multiplayer:** Host a world from the pause menu or join a desktop KopiBox server from the title screen, with live block, player, and chat sync (`LanServer`, `LanClient`, `LanProtocol`, `JoinLanScreen`).
 
 ---
 
@@ -59,6 +62,8 @@ KopiBoxAndroid/
         ├── client/       # Particle system and client-side player saves
         ├── controls/     # Touch HUD and input handling
         ├── graphics/     # Camera, custom BitmapFont, and main Renderer
+        ├── net/          # LAN protocol and client networking
+        ├── server/       # Host-authoritative LAN server, commands & operator store
         ├── ui/           # Menus, screens, inventory, hotbar, health bar & chat
         ├── util/         # Logging and platform haptic interfaces
         └── world/        # World generation, block definitions, player physics & data persistence

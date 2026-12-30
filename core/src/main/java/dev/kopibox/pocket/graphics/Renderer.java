@@ -11,12 +11,14 @@ import com.badlogic.gdx.utils.Disposable;
 import dev.kopibox.pocket.audio.SoundManager;
 import dev.kopibox.pocket.client.particle.Particle;
 import dev.kopibox.pocket.client.particle.ParticleSystem;
+import dev.kopibox.pocket.net.LanProtocol;
 import dev.kopibox.pocket.ui.Chat;
 import dev.kopibox.pocket.ui.DeathScreen;
 import dev.kopibox.pocket.ui.HealthBar;
 import dev.kopibox.pocket.ui.Hotbar;
 import dev.kopibox.pocket.ui.Inventory;
 import dev.kopibox.pocket.ui.InventoryMenu;
+import dev.kopibox.pocket.ui.JoinLanScreen;
 import dev.kopibox.pocket.ui.LoadWorldScreen;
 import dev.kopibox.pocket.ui.NewWorldScreen;
 import dev.kopibox.pocket.ui.PauseMenu;
@@ -233,6 +235,36 @@ public final class Renderer implements Disposable {
         }
     }
 
+    /** Draws the other players in a LAN world. */
+    public void drawRemotePlayers(Camera camera, List<LanProtocol.PlayerState> remotePlayers,
+                                  int localPlayerId, Player localPlayer) {
+        if (remotePlayers == null || remotePlayers.isEmpty()) {
+            return;
+        }
+        int frame = (int) ((System.nanoTime() / 220_000_000L) & 1L);
+        for (LanProtocol.PlayerState state : remotePlayers) {
+            if (state == null || state.id() == localPlayerId) {
+                continue;
+            }
+            TextureRegion sprite = playerRegion(state.walking(), frame, state.facingRight());
+            float spriteWidth = sprite.getRegionWidth() * Camera.SCALE;
+            float spriteHeight = sprite.getRegionHeight() * Camera.SCALE;
+            float bodyWidth = localPlayer.width() * Camera.SCALE;
+            float bodyHeight = localPlayer.height() * Camera.SCALE;
+            float drawX = camera.screenX(state.x())
+                    - (spriteWidth - bodyWidth) * 0.5f;
+            float drawY = camera.screenY(state.y()) + bodyHeight - spriteHeight;
+
+            drawRegion(sprite, drawX, drawY, spriteWidth, spriteHeight,
+                    0.68f, 0.82f, 1.0f, 1.0f);
+
+            String name = state.name() == null ? "Player" : state.name();
+            drawText(name, drawX + (spriteWidth - BitmapFont.textWidth(name, 1)) * 0.5f,
+                    drawY - BitmapFont.textHeight(1) - 2,
+                    1, 0.85f, 0.93f, 1.0f, 1.0f);
+        }
+    }
+
     /** Draws the animated local player. */
     public void drawPlayer(Camera camera, Player player) {
         TextureRegion sprite = playerRegion(player.isWalking(), player.walkFrame(), player.isFacingRight());
@@ -347,10 +379,10 @@ public final class Renderer implements Disposable {
         }
     }
 
-    /** Draws recent chat messages (input line omitted in the pocket edition). */
-    public void drawChatMessages(Chat chat, int width, int height) {
-        List<Chat.Message> messages = chat.visibleMessages(false);
-        if (messages.isEmpty()) {
+    /** Draws recent chat messages and, while composing, the chat input line. */
+    public void drawChatMessages(Chat chat, int width, int height, boolean chatOpen) {
+        List<Chat.Message> messages = chat.visibleMessages(chatOpen);
+        if (messages.isEmpty() && !chatOpen) {
             return;
         }
         float x = 16.0f;
@@ -358,21 +390,32 @@ public final class Renderer implements Disposable {
         float lineHeight = 20.0f;
         int messageCount = messages.size();
 
-        float panelHeight = messageCount * lineHeight + 16;
-        drawSolid(x - 8, inputY - messageCount * lineHeight - 10,
-                Math.min(width - 32.0f, 720.0f), panelHeight,
-                0.0f, 0.0f, 0.0f, 0.35f);
+        if (messageCount > 0) {
+            float panelHeight = messageCount * lineHeight + (chatOpen ? 62 : 16);
+            drawSolid(x - 8, inputY - messageCount * lineHeight - 10,
+                    Math.min(width - 32.0f, 720.0f), panelHeight,
+                    0.0f, 0.0f, 0.0f, chatOpen ? 0.58f : 0.35f);
+        }
 
         for (int index = 0; index < messageCount; index++) {
             Chat.Message message = messages.get(index);
             float alpha = 1.0f;
-            long age = System.nanoTime() - message.createdNanos();
-            long fadeStart = Chat.MESSAGE_VISIBLE_NANOS - 2_000_000_000L;
-            if (age > fadeStart) {
-                alpha = Math.max(0.0f, 1.0f - (float) (age - fadeStart) / 2_000_000_000L);
+            if (!chatOpen) {
+                long age = System.nanoTime() - message.createdNanos();
+                long fadeStart = Chat.MESSAGE_VISIBLE_NANOS - 2_000_000_000L;
+                if (age > fadeStart) {
+                    alpha = Math.max(0.0f, 1.0f - (float) (age - fadeStart) / 2_000_000_000L);
+                }
             }
             drawText(message.text(), x, inputY - (messageCount - index) * lineHeight,
                     2, 1.0f, 1.0f, 1.0f, alpha);
+        }
+
+        if (chatOpen) {
+            drawSolid(x - 4, inputY, Math.min(width - 24.0f, 700.0f), 32,
+                    0.08f, 0.08f, 0.10f, 0.95f);
+            drawText("> " + chat.input() + "_", x + 6, inputY + 8,
+                    2, 1.0f, 1.0f, 1.0f, 1.0f);
         }
     }
 
@@ -383,7 +426,8 @@ public final class Renderer implements Disposable {
     /** Draws the F3-style debug overlay. */
     public void drawDebugOverlay(Camera camera, World world, Player player, Hotbar hotbar,
                                  float fps, int windowWidth, int windowHeight,
-                                 boolean cursorValid, int cursorTileX, int cursorTileY) {
+                                 boolean cursorValid, int cursorTileX, int cursorTileY,
+                                 String lanStatus) {
         List<String> lines = new ArrayList<>();
         lines.add("KopiBox Pocket v0.1.0");
         lines.add(String.format("FPS: %.0f", fps));
@@ -401,6 +445,9 @@ public final class Renderer implements Disposable {
         if (cursorValid) {
             lines.add("Cursor tile: " + cursorTileX + " " + cursorTileY
                     + " (" + world.blockAt(cursorTileX, cursorTileY).name() + ")");
+        }
+        if (lanStatus != null) {
+            lines.add("LAN: " + lanStatus);
         }
 
         int scale = 2;
@@ -420,8 +467,9 @@ public final class Renderer implements Disposable {
         }
     }
 
-    /** Draws the pause menu overlay. */
-    public void drawPauseMenu(int windowWidth, int windowHeight) {
+    /** Draws the pause menu overlay, including the LAN status and toggle. */
+    public void drawPauseMenu(int windowWidth, int windowHeight,
+                              boolean lanOpen, boolean lanClient) {
         drawSolid(0, 0, windowWidth, windowHeight, 0.0f, 0.0f, 0.0f, 0.45f);
 
         float panelX = PauseMenu.panelX(windowWidth);
@@ -442,9 +490,18 @@ public final class Renderer implements Disposable {
                 PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT, false);
         drawButton("Settings", PauseMenu.settingsX(windowWidth), PauseMenu.settingsY(windowHeight),
                 PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT, false);
+        String lanButton = lanClient ? "Connected" : lanOpen ? "Close LAN" : "Open to LAN";
+        drawButton(lanButton, PauseMenu.lanX(windowWidth), PauseMenu.lanY(windowHeight),
+                PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT, false);
         drawButton("Save & Title", PauseMenu.quitX(windowWidth), PauseMenu.quitY(windowHeight),
                 PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT, false);
 
+        String status = lanClient ? "Connected to server"
+                : lanOpen ? "LAN world is open" : "LAN world is closed";
+        drawText(status,
+                (windowWidth - BitmapFont.textWidth(status, 1)) / 2.0f,
+                panelY + PauseMenu.panelHeight() - 46,
+                1, 0.65f, 0.85f, 0.70f, 1.0f);
         String hint = "Tap outside to resume";
         drawText(hint,
                 (windowWidth - BitmapFont.textWidth(hint, 2)) / 2.0f,
@@ -576,6 +633,9 @@ public final class Renderer implements Disposable {
         drawButton("Load World", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
                 TitleButton.WIDTH, TitleButton.HEIGHT, false);
         stackY += TitleButton.HEIGHT + TitleButton.GAP;
+        drawButton("Join Server", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
+                TitleButton.WIDTH, TitleButton.HEIGHT, false);
+        stackY += TitleButton.HEIGHT + TitleButton.GAP;
         drawButton("Settings", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
                 TitleButton.WIDTH, TitleButton.HEIGHT, false);
         stackY += TitleButton.HEIGHT + TitleButton.GAP;
@@ -591,7 +651,7 @@ public final class Renderer implements Disposable {
         public static final float WIDTH = 240.0f;
         public static final float HEIGHT = 48.0f;
         public static final float GAP = 16.0f;
-        public static final float FIRST_Y_FRACTION = 0.44f;
+        public static final float FIRST_Y_FRACTION = 0.38f;
 
         private TitleButton() {
         }
@@ -761,8 +821,52 @@ public final class Renderer implements Disposable {
                 LoadWorldScreen.CONFIRM_BUTTON_WIDTH, LoadWorldScreen.CONFIRM_BUTTON_HEIGHT, false);
     }
 
+    /** Draws the join-LAN-server screen. */
+    public void drawJoinLanScreen(JoinLanScreen screen, int windowWidth, int windowHeight) {
+        drawSolid(0, windowHeight - 96, windowWidth, 96, 0.45f, 0.33f, 0.22f, 1.0f);
+        drawSolid(0, windowHeight - 96, windowWidth, 16, 0.37f, 0.66f, 0.23f, 1.0f);
+
+        float panelX = JoinLanScreen.panelX(windowWidth);
+        float panelY = JoinLanScreen.panelY(windowHeight);
+        drawSolid(panelX, panelY, JoinLanScreen.PANEL_WIDTH, JoinLanScreen.PANEL_HEIGHT,
+                0.10f, 0.10f, 0.12f, 0.94f);
+        drawSolid(panelX, panelY, JoinLanScreen.PANEL_WIDTH, 2, 1.0f, 1.0f, 1.0f, 0.15f);
+
+        String title = "Join Server";
+        drawText(title, (windowWidth - BitmapFont.textWidth(title, 3)) / 2.0f,
+                panelY + 20, 3, 1.0f, 1.0f, 1.0f, 1.0f);
+
+        drawText("Host Address (tap to type)", panelX + JoinLanScreen.INSET,
+                panelY + JoinLanScreen.ADDRESS_LABEL_Y,
+                2, 0.88f, 0.88f, 0.88f, 1.0f);
+        float fieldX = JoinLanScreen.fieldX(windowWidth);
+        float fieldY = JoinLanScreen.fieldY(windowHeight);
+        drawSolid(fieldX, fieldY, JoinLanScreen.FIELD_WIDTH, JoinLanScreen.FIELD_HEIGHT,
+                0.04f, 0.04f, 0.05f, 1.0f);
+        drawSolid(fieldX, fieldY, JoinLanScreen.FIELD_WIDTH, 2,
+                1.0f, screen.isAddressFocused() ? 0.35f : 0.18f, 0.35f, 1.0f);
+        String address = screen.address().isEmpty() ? JoinLanScreen.DEFAULT_ADDRESS : screen.address();
+        drawText(address, fieldX + 10, fieldY + 12, 2, 1.0f, 1.0f, 1.0f, 1.0f);
+
+        drawButton("Join", JoinLanScreen.joinX(windowWidth), JoinLanScreen.actionY(windowHeight),
+                JoinLanScreen.OPTION_WIDTH, JoinLanScreen.ACTION_HEIGHT, false);
+        drawButton("Back", JoinLanScreen.backX(windowWidth), JoinLanScreen.actionY(windowHeight),
+                JoinLanScreen.OPTION_WIDTH, JoinLanScreen.ACTION_HEIGHT, false);
+
+        String status = screen.error();
+        if (!status.isEmpty()) {
+            String line = status.length() > 64 ? status.substring(0, 64) : status;
+            drawText(line, panelX + JoinLanScreen.INSET, panelY + JoinLanScreen.STATUS_Y,
+                    1, 1.0f, 0.45f, 0.40f, 1.0f);
+        }
+        String hint = "IP[:port], e.g. 192.168.1.5:25565";
+        drawText(hint, panelX + JoinLanScreen.INSET, panelY + JoinLanScreen.HINT_Y,
+                1, 0.75f, 0.75f, 0.80f, 1.0f);
+    }
+
     /** Draws the settings screen. */
-    public void drawSettingsScreen(SoundManager sounds, int windowWidth, int windowHeight) {
+    public void drawSettingsScreen(SoundManager sounds, String playerName, String settingsHint,
+                                   int windowWidth, int windowHeight) {
         drawSolid(0, windowHeight - 96, windowWidth, 96, 0.45f, 0.33f, 0.22f, 1.0f);
         drawSolid(0, windowHeight - 96, windowWidth, 16, 0.37f, 0.66f, 0.23f, 1.0f);
 
