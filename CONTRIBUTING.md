@@ -33,10 +33,10 @@ Before making changes, make sure your local environment matches the project requ
 
 2. **Fork & Clone:**
    ```bash
-   git clone https://github.com
+   git clone https://github.com/KopiBox/KopiBoxAndroid
    cd KopiBoxAndroid
    ```
-   *(If contributing from a fork, replace `KopiBox` with your GitHub username and add `https://github.com` as your `upstream` remote.)*
+   *(If contributing from a fork, replace `KopiBox` with your GitHub username and add `https://github.com/KopiBox/KopiBoxAndroid` as your `upstream` remote.)*
 
 3. **Configure Android SDK:**
    Create or update `local.properties` in the root directory to point to your Android SDK:
@@ -73,11 +73,11 @@ When adding features or fixing bugs, place your code in the appropriate module a
 ## 🚀 How to Contribute
 
 ### Reporting Bugs
-- Check [existing issues](https://github.com) first to avoid duplicates.
+- Check [existing issues](https://github.com/KopiBox/KopiBoxAndroid/issues) first to avoid duplicates.
 - Include your **Android version**, **device model or emulator specs**, steps to reproduce the issue, and any relevant logcat output.
 
 ### Suggesting Enhancements
-- Open an issue on [KopiBoxAndroid](https://github.com) describing the feature, how it fits mobile gameplay (touch controls, screen sizes, performance), and how it aligns with the desktop edition ([KopiBox](https://github.com)).
+- Open an issue on [KopiBoxAndroid](https://github.com/KopiBox/KopiBoxAndroid) describing the feature, how it fits mobile gameplay (touch controls, screen sizes, performance), and how it aligns with the desktop edition ([KopiBox](https://github.com/KopiBox/KopiBox)).
 
 ### Submitting Pull Requests
 1. **Create a new branch** from `main`:
@@ -93,7 +93,7 @@ When adding features or fixing bugs, place your code in the appropriate module a
    ```bash
    git commit -m "feat: add torch block type and light rendering"
    ```
-5. **Push your branch** and open a [Pull Request](https://github.com) targeting the `main` branch. Include screenshots or screen recordings for any UI, rendering, or gameplay changes.
+5. **Push your branch** and open a [Pull Request](https://github.com/KopiBox/KopiBoxAndroid/pulls) targeting the `main` branch. Include screenshots or screen recordings for any UI, rendering, or gameplay changes.
 
 ---
 
