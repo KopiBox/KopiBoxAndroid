@@ -7,7 +7,8 @@ package dev.kopibox.pocket.ui;
 public final class SettingsMenu {
 
     public static final int BUTTON_WIDTH = 280;
-    public static final int BUTTON_HEIGHT = 44;
+    public static final int BUTTON_HEIGHT = 48;
+    public static final int VOLUME_BUTTON_WIDTH = 68;
     public static final int BUTTON_GAP = 14;
     public static final float PANEL_WIDTH = 420.0f;
     public static final float PANEL_HEIGHT = 300.0f;

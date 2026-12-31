@@ -73,6 +73,25 @@ public final class Renderer implements Disposable {
     private final TextureRegion heartEmptyRegion;
 
     private boolean disposed;
+    private float pressedX = Float.NaN;
+    private float pressedY = Float.NaN;
+
+    /** Sets the virtual point currently held down, for menu button feedback. */
+    public void setPressedPoint(float x, float y) {
+        pressedX = x;
+        pressedY = y;
+    }
+
+    /** Clears the pressed point so no button is highlighted. */
+    public void clearPressedPoint() {
+        pressedX = Float.NaN;
+        pressedY = Float.NaN;
+    }
+
+    private boolean pressedAt(float x, float y, float width, float height) {
+        return pressedX >= x && pressedX < x + width
+                && pressedY >= y && pressedY < y + height;
+    }
 
     /** Initializes the renderer and loads all textures. */
     public Renderer() {
@@ -184,13 +203,23 @@ public final class Renderer implements Disposable {
 
     public void drawButton(String label, float x, float y, float width, float height,
                            float red, float green, float blue, boolean pressed) {
-        float tint = pressed ? 1.15f : 1.0f;
+        drawButton(label, x, y, width, height, 2, red, green, blue, pressed);
+    }
+
+    /** Draws a menu button whose label uses the given font scale. */
+    public void drawButton(String label, float x, float y, float width, float height,
+                           int textScale, boolean pressed) {
+        drawButton(label, x, y, width, height, textScale, 1.0f, 1.0f, 1.0f, pressed);
+    }
+
+    public void drawButton(String label, float x, float y, float width, float height,
+                           int textScale, float red, float green, float blue, boolean pressed) {
+        float tint = (pressed || pressedAt(x, y, width, height)) ? 1.15f : 1.0f;
         drawRegion(buttonRegion, x, y, width, height,
                 red * tint, green * tint, blue * tint, 1.0f);
-        int scale = 2;
-        float textX = x + (width - BitmapFont.textWidth(label, scale)) / 2.0f;
-        float textY = y + (height - BitmapFont.textHeight(scale)) / 2.0f;
-        drawText(label, textX, textY, scale, 1.0f, 1.0f, 1.0f, 1.0f);
+        float textX = x + (width - BitmapFont.textWidth(label, textScale)) / 2.0f;
+        float textY = y + (height - BitmapFont.textHeight(textScale)) / 2.0f;
+        drawText(label, textX, textY, textScale, 1.0f, 1.0f, 1.0f, 1.0f);
     }
 
     /** Draws a selectable option button. */
@@ -379,23 +408,23 @@ public final class Renderer implements Disposable {
         }
     }
 
-    /** Draws recent chat messages and, while composing, the chat input line. */
+    /**
+     * Draws recent chat messages above the hotbar. While the native chat
+     * dialog is open, the full history stays visible behind it.
+     */
     public void drawChatMessages(Chat chat, int width, int height, boolean chatOpen) {
         List<Chat.Message> messages = chat.visibleMessages(chatOpen);
-        if (messages.isEmpty() && !chatOpen) {
+        if (messages.isEmpty()) {
             return;
         }
         float x = 16.0f;
-        float inputY = height - 58.0f;
+        float bottomY = height - Hotbar.BOTTOM_MARGIN - Hotbar.SLOT_SIZE - 16.0f;
         float lineHeight = 20.0f;
         int messageCount = messages.size();
-
-        if (messageCount > 0) {
-            float panelHeight = messageCount * lineHeight + (chatOpen ? 62 : 16);
-            drawSolid(x - 8, inputY - messageCount * lineHeight - 10,
-                    Math.min(width - 32.0f, 720.0f), panelHeight,
-                    0.0f, 0.0f, 0.0f, chatOpen ? 0.58f : 0.35f);
-        }
+        float panelHeight = messageCount * lineHeight + 12.0f;
+        drawSolid(x - 8, bottomY - panelHeight,
+                Math.min(width - 32.0f, 720.0f), panelHeight,
+                0.0f, 0.0f, 0.0f, chatOpen ? 0.58f : 0.35f);
 
         for (int index = 0; index < messageCount; index++) {
             Chat.Message message = messages.get(index);
@@ -407,15 +436,8 @@ public final class Renderer implements Disposable {
                     alpha = Math.max(0.0f, 1.0f - (float) (age - fadeStart) / 2_000_000_000L);
                 }
             }
-            drawText(message.text(), x, inputY - (messageCount - index) * lineHeight,
+            drawText(message.text(), x, bottomY - (messageCount - index) * lineHeight,
                     2, 1.0f, 1.0f, 1.0f, alpha);
-        }
-
-        if (chatOpen) {
-            drawSolid(x - 4, inputY, Math.min(width - 24.0f, 700.0f), 32,
-                    0.08f, 0.08f, 0.10f, 0.95f);
-            drawText("> " + chat.input() + "_", x + 6, inputY + 8,
-                    2, 1.0f, 1.0f, 1.0f, 1.0f);
         }
     }
 
@@ -626,21 +648,12 @@ public final class Renderer implements Disposable {
                 logoY + logoHeight + 18,
                 2, 0.15f, 0.15f, 0.18f, 1.0f);
 
-        float stackY = windowHeight * 0.44f;
-        drawButton("New World", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
-                TitleButton.WIDTH, TitleButton.HEIGHT, false);
-        stackY += TitleButton.HEIGHT + TitleButton.GAP;
-        drawButton("Load World", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
-                TitleButton.WIDTH, TitleButton.HEIGHT, false);
-        stackY += TitleButton.HEIGHT + TitleButton.GAP;
-        drawButton("Join Server", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
-                TitleButton.WIDTH, TitleButton.HEIGHT, false);
-        stackY += TitleButton.HEIGHT + TitleButton.GAP;
-        drawButton("Settings", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
-                TitleButton.WIDTH, TitleButton.HEIGHT, false);
-        stackY += TitleButton.HEIGHT + TitleButton.GAP;
-        drawButton("Quit", (windowWidth - TitleButton.WIDTH) / 2.0f, stackY,
-                TitleButton.WIDTH, TitleButton.HEIGHT, false);
+        String[] labels = {"New World", "Load World", "Join Server", "Settings", "Quit"};
+        for (int index = 0; index < labels.length; index++) {
+            drawButton(labels[index], TitleButton.x(windowWidth),
+                    TitleButton.y(windowWidth, windowHeight, index),
+                    TitleButton.WIDTH, TitleButton.HEIGHT, false);
+        }
 
         String version = "KopiBox Pocket v0.1.0";
         drawText(version, 10, windowHeight - 18, 1, 0.20f, 0.35f, 0.50f, 1.0f);
@@ -651,7 +664,7 @@ public final class Renderer implements Disposable {
         public static final float WIDTH = 240.0f;
         public static final float HEIGHT = 48.0f;
         public static final float GAP = 16.0f;
-        public static final float FIRST_Y_FRACTION = 0.38f;
+        public static final float FIRST_Y_FRACTION = 0.44f;
 
         private TitleButton() {
         }
@@ -769,7 +782,23 @@ public final class Renderer implements Disposable {
                 drawRowDeleteButton(LoadWorldScreen.deleteButtonX(windowWidth),
                         LoadWorldScreen.deleteButtonY(windowHeight, row));
             }
-            String hint = "Tap a world to play. X deletes.";
+            if (screen.maxScroll() > 0) {
+                float trackX = LoadWorldScreen.rowX(windowWidth)
+                        + LoadWorldScreen.LIST_WIDTH + 6.0f;
+                float trackY = LoadWorldScreen.rowY(windowHeight, 0);
+                float trackHeight = screen.visibleCount()
+                        * (LoadWorldScreen.ROW_HEIGHT + LoadWorldScreen.ROW_GAP)
+                        - LoadWorldScreen.ROW_GAP;
+                drawSolid(trackX, trackY, 4, trackHeight, 1.0f, 1.0f, 1.0f, 0.15f);
+                float thumbHeight = trackHeight * LoadWorldScreen.MAX_VISIBLE_WORLDS
+                        / (float) screen.worlds().size();
+                float thumbY = trackY + (trackHeight - thumbHeight)
+                        * screen.scrollOffset() / (float) screen.maxScroll();
+                drawSolid(trackX, thumbY, 4, thumbHeight, 1.0f, 1.0f, 1.0f, 0.55f);
+            }
+            String hint = screen.maxScroll() > 0
+                    ? "Tap to play. Swipe or scroll. X deletes."
+                    : "Tap a world to play. X deletes.";
             drawText(hint, (windowWidth - BitmapFont.textWidth(hint, 1)) / 2.0f,
                     panelY + LoadWorldScreen.HINT_Y, 1, 0.72f, 0.72f, 0.72f, 1.0f);
         }
@@ -780,9 +809,11 @@ public final class Renderer implements Disposable {
     }
 
     private void drawRowDeleteButton(float x, float y) {
-        drawSolid(x, y, LoadWorldScreen.DELETE_BUTTON_SIZE, LoadWorldScreen.DELETE_BUTTON_SIZE,
-                0.46f, 0.10f, 0.10f, 1.0f);
-        drawText("X", x + 10, y + 10, 2, 1.0f, 1.0f, 1.0f, 1.0f);
+        float size = LoadWorldScreen.DELETE_BUTTON_SIZE;
+        drawSolid(x, y, size, size, 0.46f, 0.10f, 0.10f, 1.0f);
+        drawText("X", x + (size - BitmapFont.textWidth("X", 2)) / 2.0f,
+                y + (size - BitmapFont.textHeight(2)) / 2.0f,
+                2, 1.0f, 1.0f, 1.0f, 1.0f);
     }
 
     private void drawDeleteConfirmation(LoadWorldScreen screen, int windowWidth, int windowHeight) {
@@ -883,19 +914,27 @@ public final class Renderer implements Disposable {
 
         float volumeY = SettingsMenu.volumeY(windowHeight);
         float buttonX = SettingsMenu.buttonX(windowWidth);
-        drawButton("-", buttonX, volumeY, 60, SettingsMenu.BUTTON_HEIGHT, false);
+        drawButton("-", buttonX, volumeY,
+                SettingsMenu.VOLUME_BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT, false);
         String volumeLabel = "Volume: " + sounds.volumePercent() + "%";
         drawText(volumeLabel,
                 (windowWidth - BitmapFont.textWidth(volumeLabel, 2)) / 2.0f,
                 volumeY + (SettingsMenu.BUTTON_HEIGHT - BitmapFont.textHeight(2)) / 2.0f,
                 2, 1.0f, 1.0f, 1.0f, 1.0f);
-        drawButton("+", buttonX + SettingsMenu.BUTTON_WIDTH - 60, volumeY,
-                60, SettingsMenu.BUTTON_HEIGHT, false);
+        drawButton("+", buttonX + SettingsMenu.BUTTON_WIDTH - SettingsMenu.VOLUME_BUTTON_WIDTH,
+                volumeY, SettingsMenu.VOLUME_BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT, false);
 
-        drawButton("Back", SettingsMenu.buttonX(windowWidth), SettingsMenu.backY(windowHeight),
+        String nameLabel = "Name: " + (playerName == null ? "" : playerName);
+        int nameScale = BitmapFont.textWidth(nameLabel, 2) <= SettingsMenu.BUTTON_WIDTH - 16 ? 2 : 1;
+        drawButton(nameLabel, buttonX, SettingsMenu.playerNameY(windowHeight),
+                SettingsMenu.BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT, nameScale, false);
+
+        drawButton("Back", buttonX, SettingsMenu.backY(windowHeight),
                 SettingsMenu.BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT, false);
 
-        String hint = "Sound effects play at the selected volume";
+        String hint = settingsHint == null || settingsHint.isEmpty()
+                ? "Name takes effect on new worlds and LAN joins"
+                : settingsHint;
         drawText(hint, (windowWidth - BitmapFont.textWidth(hint, 1)) / 2.0f,
                 panelY + SettingsMenu.PANEL_HEIGHT - 28, 1, 0.82f, 0.82f, 0.82f, 1.0f);
     }

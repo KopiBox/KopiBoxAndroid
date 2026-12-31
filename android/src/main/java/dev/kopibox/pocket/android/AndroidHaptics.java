@@ -37,14 +37,21 @@ public final class AndroidHaptics implements Haptics {
     @Override
     @SuppressWarnings("deprecation") // Vibrator.vibrate(long) is used only below API 26.
     public void buzz(int milliseconds) {
-        if (vibrator == null || milliseconds <= 0 || !vibrator.hasVibrator()) {
+        if (vibrator == null || milliseconds <= 0) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(
-                    milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
-        } else {
-            vibrator.vibrate(milliseconds);
+        try {
+            if (!vibrator.hasVibrator()) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(
+                        milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(milliseconds);
+            }
+        } catch (RuntimeException ignored) {
+            // OEM AppOps or binder failures must never crash the game thread.
         }
     }
 }

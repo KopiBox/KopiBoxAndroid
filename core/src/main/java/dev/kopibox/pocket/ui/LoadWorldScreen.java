@@ -18,13 +18,13 @@ public final class LoadWorldScreen {
     /** How many worlds fit in the list without scrolling. */
     public static final int MAX_VISIBLE_WORLDS = 5;
 
-    public static final int ROW_HEIGHT = 52;
+    public static final int ROW_HEIGHT = 56;
     public static final int ROW_GAP = 6;
     public static final int BUTTON_WIDTH = 240;
-    public static final int BUTTON_HEIGHT = 44;
+    public static final int BUTTON_HEIGHT = 48;
 
-    public static final int DELETE_BUTTON_SIZE = 32;
-    public static final int DELETE_BUTTON_MARGIN = 10;
+    public static final int DELETE_BUTTON_SIZE = 44;
+    public static final int DELETE_BUTTON_MARGIN = 8;
 
     public static final float PANEL_WIDTH = 460.0f;
     public static final float PANEL_HEIGHT = 500.0f;
@@ -33,13 +33,13 @@ public final class LoadWorldScreen {
     /** Top of the first row, relative to the top of the panel. */
     public static final int LIST_Y = 80;
     /** The hint below the world list. */
-    public static final int HINT_Y = 376;
-    public static final int BACK_Y = 438;
+    public static final int HINT_Y = 392;
+    public static final int BACK_Y = 440;
 
     public static final float CONFIRM_WIDTH = 380.0f;
     public static final float CONFIRM_HEIGHT = 170.0f;
     public static final float CONFIRM_BUTTON_WIDTH = 150.0f;
-    public static final float CONFIRM_BUTTON_HEIGHT = 40.0f;
+    public static final float CONFIRM_BUTTON_HEIGHT = 48.0f;
     public static final float CONFIRM_BUTTON_GAP = 20.0f;
 
     public static final int LIST_WIDTH = (int) (PANEL_WIDTH - INSET * 2);
@@ -128,6 +128,29 @@ public final class LoadWorldScreen {
         pendingScroll -= rows;
         if (rows != 0) {
             scrollOffset = clamp(scrollOffset + rows, 0, maxScroll());
+            keepSelectionVisible();
+        }
+    }
+
+    /** Sets the scroll offset directly, clamped to valid bounds. */
+    public void setScrollOffset(int offset) {
+        pendingScroll = 0.0;
+        scrollOffset = clamp(offset, 0, maxScroll());
+        keepSelectionVisible();
+    }
+
+    /** Selects the world at the given absolute index. */
+    public void select(int index) {
+        if (!worlds.isEmpty()) {
+            selectedIndex = clamp(index, 0, worlds.size() - 1);
+            ensureSelectedVisible();
+        }
+    }
+
+    private void keepSelectionVisible() {
+        if (!worlds.isEmpty()) {
+            selectedIndex = clamp(selectedIndex, scrollOffset,
+                    scrollOffset + visibleCount() - 1);
         }
     }
 

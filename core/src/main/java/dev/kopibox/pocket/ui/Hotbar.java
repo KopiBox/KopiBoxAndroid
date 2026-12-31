@@ -81,7 +81,7 @@ public final class Hotbar {
             return;
         }
         items[index] = item;
-        setCount(index, count);
+        setCount(index, Math.min(count, MAX_STACK_SIZE));
     }
 
     /**

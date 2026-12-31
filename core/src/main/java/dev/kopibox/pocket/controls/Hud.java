@@ -52,36 +52,62 @@ public final class Hud {
 
     /** Recomputes the button layout for the given virtual view size. */
     public void layout(float viewWidth, float viewHeight) {
+        layout(viewWidth, viewHeight, 0.0f, 0.0f, 0.0f, 0.0f, PAD_SIZE);
+    }
+
+    /**
+     * Recomputes the layout, keeping controls clear of display cutouts and
+     * system bars and enlarging buttons to at least {@code minTarget} virtual
+     * units (derived from a 48dp minimum touch target).
+     */
+    public void layout(float viewWidth, float viewHeight,
+                       float leftInset, float rightInset, float topInset, float bottomInset,
+                       float minTarget) {
         this.width = viewWidth;
         this.height = viewHeight;
 
+        float padSize = Math.max(PAD_SIZE, minTarget);
+        float actionSize = Math.max(ACTION_SIZE, minTarget);
+        float topWidth = Math.max(DBG_WIDTH, minTarget);
+        float topHeight = Math.max(DBG_HEIGHT, minTarget);
+        float leftMargin = Math.max(MARGIN, leftInset + 8.0f);
+        float rightMargin = Math.max(MARGIN, rightInset + 8.0f);
+        float topMargin = Math.max(MARGIN, topInset + 8.0f);
+        float bottomMargin = Math.max(MARGIN, bottomInset + 8.0f);
+
         // Directional pad: a cross anchored bottom-left.
-        float bottom = height - MARGIN;
-        float rowBottomY = bottom - PAD_SIZE;
-        float rowMiddleY = rowBottomY - PAD_SIZE - PAD_GAP;
-        float rowTopY = rowMiddleY - PAD_SIZE - PAD_GAP;
-        float columnLeftX = MARGIN;
-        float columnMiddleX = MARGIN + PAD_SIZE + PAD_GAP;
-        float columnRightX = columnMiddleX + PAD_SIZE + PAD_GAP;
-        rects.put(Button.W, new float[]{columnMiddleX, rowTopY, PAD_SIZE, PAD_SIZE});
-        rects.put(Button.A, new float[]{columnLeftX, rowMiddleY, PAD_SIZE, PAD_SIZE});
-        rects.put(Button.S, new float[]{columnMiddleX, rowBottomY, PAD_SIZE, PAD_SIZE});
-        rects.put(Button.D, new float[]{columnRightX, rowMiddleY, PAD_SIZE, PAD_SIZE});
+        float bottom = height - bottomMargin;
+        float rowBottomY = bottom - padSize;
+        float rowMiddleY = rowBottomY - padSize - PAD_GAP;
+        float rowTopY = rowMiddleY - padSize - PAD_GAP;
+        float columnLeftX = leftMargin;
+        float columnMiddleX = leftMargin + padSize + PAD_GAP;
+        float columnRightX = columnMiddleX + padSize + PAD_GAP;
+        rects.put(Button.W, new float[]{columnMiddleX, rowTopY, padSize, padSize});
+        rects.put(Button.A, new float[]{columnLeftX, rowMiddleY, padSize, padSize});
+        rects.put(Button.S, new float[]{columnMiddleX, rowBottomY, padSize, padSize});
+        rects.put(Button.D, new float[]{columnRightX, rowMiddleY, padSize, padSize});
 
         // Action cluster: a 2x2 grid anchored bottom-right.
-        float actionLeftX = width - MARGIN - ACTION_SIZE * 2.0f - ACTION_GAP;
-        float actionRightX = width - MARGIN - ACTION_SIZE;
-        float actionTopY = height - MARGIN - ACTION_SIZE * 2.0f - ACTION_GAP;
-        float actionBottomY = height - MARGIN - ACTION_SIZE;
-        rects.put(Button.PLACE, new float[]{actionLeftX, actionTopY, ACTION_SIZE, ACTION_SIZE});
-        rects.put(Button.MINE, new float[]{actionRightX, actionTopY, ACTION_SIZE, ACTION_SIZE});
-        rects.put(Button.INV, new float[]{actionLeftX, actionBottomY, ACTION_SIZE, ACTION_SIZE});
-        rects.put(Button.PAUSE, new float[]{actionRightX, actionBottomY, ACTION_SIZE, ACTION_SIZE});
+        float actionLeftX = width - rightMargin - actionSize * 2.0f - ACTION_GAP;
+        float actionRightX = width - rightMargin - actionSize;
+        float actionTopY = height - bottomMargin - actionSize * 2.0f - ACTION_GAP;
+        float actionBottomY = height - bottomMargin - actionSize;
+        rects.put(Button.PLACE, new float[]{actionLeftX, actionTopY, actionSize, actionSize});
+        rects.put(Button.MINE, new float[]{actionRightX, actionTopY, actionSize, actionSize});
+        rects.put(Button.INV, new float[]{actionLeftX, actionBottomY, actionSize, actionSize});
+        rects.put(Button.PAUSE, new float[]{actionRightX, actionBottomY, actionSize, actionSize});
 
-        // Chat and debug toggles: small buttons anchored top-right.
-        rects.put(Button.DBG, new float[]{width - MARGIN - DBG_WIDTH, MARGIN, DBG_WIDTH, DBG_HEIGHT});
+        // Chat and debug toggles: anchored top-right, inside the safe area.
+        rects.put(Button.DBG, new float[]{
+                width - rightMargin - topWidth, topMargin, topWidth, topHeight});
         rects.put(Button.CHAT, new float[]{
-                width - MARGIN - DBG_WIDTH - PAD_GAP - CHAT_WIDTH, MARGIN, CHAT_WIDTH, DBG_HEIGHT});
+                width - rightMargin - topWidth - PAD_GAP - topWidth, topMargin, topWidth, topHeight});
+    }
+
+    /** Returns the {x, y, width, height} rectangle for a button. */
+    public float[] rectFor(Button button) {
+        return rects.get(button);
     }
 
     /** Returns the HUD button containing the given virtual point. */

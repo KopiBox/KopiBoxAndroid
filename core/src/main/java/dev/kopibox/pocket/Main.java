@@ -32,6 +32,7 @@ import dev.kopibox.pocket.ui.PauseMenu;
 import dev.kopibox.pocket.ui.SettingsMenu;
 import dev.kopibox.pocket.ui.DeathScreen;
 import dev.kopibox.pocket.util.Logger;
+import dev.kopibox.pocket.util.PlayerPreferences;
 import dev.kopibox.pocket.world.BlockType;
 import dev.kopibox.pocket.world.GameMode;
 import dev.kopibox.pocket.world.Player;
@@ -42,6 +43,7 @@ import dev.kopibox.pocket.world.WorldStore;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
@@ -63,7 +65,6 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     private static final String NAME = "KopiBox Pocket Edition";
     private static final String VERSION = "0.1.0";
-    private static final String USERNAME = "Player";
 
     /** The reference virtual view height, matching the desktop window. */
     private static final float REFERENCE_HEIGHT = 720.0f;
@@ -102,6 +103,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     private Hud hud;
     private int virtualWidth = 1280;
     private int virtualHeight = 720;
+    private float minTouchTarget = 76.0f;
     private float fps;
 
     // --- touch tracking -------------------------------------------------
@@ -115,6 +117,8 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     // --- menu/screens state ---------------------------------------------
     private State state = State.TITLE;
     private State settingsFrom = State.TITLE;
+    private String playerName = PlayerPreferences.DEFAULT_NAME;
+    private String settingsHint = "";
     private NewWorldScreen newWorldScreen;
     private LoadWorldScreen loadWorldScreen;
     private JoinLanScreen joinLanScreen;
@@ -144,10 +148,17 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     private float dragY;
 
     // --- input bookkeeping -------------------------------------------------
-    private float cursorX;
-    private float cursorY;
+    /** Last tapped world tile, used by the tile highlight and PLACE/MINE. */
+    private int cursorTileX;
+    private int cursorTileY;
     private boolean cursorValid;
     private double lastWPress = Double.NEGATIVE_INFINITY;
+    private float pressedX = Float.NaN;
+    private float pressedY = Float.NaN;
+    private int loadDragPointer = -1;
+    private float loadDragStartY;
+    private int loadDragStartOffset;
+    private boolean loadDragMoved;
 
     /** A finger held on the world area: quick tap places, holding mines. */
     private static final class WorldPress {
@@ -225,6 +236,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     @Override
     public void create() {
+        playerName = PlayerPreferences.loadName();
         renderer = new Renderer();
         sounds = new SoundManager();
         hud = new Hud();
@@ -232,6 +244,10 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         viewCamera = new Camera(0.0f, 0.0f, virtualWidth, virtualHeight);
         resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         Gdx.input.setInputProcessor(this);
+        // Route BACK to keyDown instead of letting the system finish the
+        // Activity. On Android 16+ (targetSdk 36), predictive back otherwise
+        // stops dispatching KEYCODE_BACK to libGDX entirely.
+        Gdx.input.setCatchKey(Input.Keys.BACK, true);
     }
 
     @Override
@@ -247,7 +263,20 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             virtualHeight = Math.round(MIN_REFERENCE_WIDTH / aspect);
         }
         glCamera.setToOrtho(true, virtualWidth, virtualHeight);
-        hud.layout(virtualWidth, virtualHeight);
+        viewCamera = new Camera(player == null ? 0.0f : player.centerX(),
+                player == null ? 0.0f : player.centerY(), virtualWidth, virtualHeight);
+        float scaleX = virtualWidth / (float) width;
+        float scaleY = virtualHeight / (float) height;
+        // 48dp minimum touch target in virtual units, capped to keep the HUD
+        // from colliding with the hotbar on very high-density displays.
+        float dpToVirtual = Math.max(1.0f, Gdx.graphics.getDensity()) * scaleY;
+        minTouchTarget = Math.max(76.0f, Math.min(96.0f, 48.0f * dpToVirtual));
+        hud.layout(virtualWidth, virtualHeight,
+                Gdx.graphics.getSafeInsetLeft() * scaleX,
+                Gdx.graphics.getSafeInsetRight() * scaleX,
+                Gdx.graphics.getSafeInsetTop() * scaleY,
+                Gdx.graphics.getSafeInsetBottom() * scaleY,
+                minTouchTarget);
     }
 
     /**
@@ -259,6 +288,15 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         if (state == State.PLAYING && world != null) {
             saveAll();
             paused = true;
+            // Native dialogs and overlays can be dismissed by the system while
+            // backgrounded without invoking their canceled() callback. Clear
+            // them so returning never leaves an un-dismissable overlay.
+            chatOpen = false;
+            if (chat != null) {
+                chat.clearInput();
+            }
+            inventoryOpen = false;
+            drag = null;
             clearTouches();
         }
     }
@@ -293,6 +331,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             float instantFps = 1.0f / deltaSeconds;
             fps = fps <= 0.0f ? instantFps : fps * 0.9f + instantFps * 0.1f;
         }
+        renderer.setPressedPoint(pressedX, pressedY);
 
         switch (state) {
             case TITLE:
@@ -357,7 +396,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     private void renderSettings() {
         ScreenUtils.clear(Renderer.CLEAR_RED, Renderer.CLEAR_GREEN, Renderer.CLEAR_BLUE, 1.0f);
         renderer.begin(glCamera.combined);
-        renderer.drawSettingsScreen(sounds, virtualWidth, virtualHeight);
+        renderer.drawSettingsScreen(sounds, playerName, settingsHint, virtualWidth, virtualHeight);
         renderer.end();
     }
 
@@ -587,7 +626,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
                 BlockType.GRAVEL, BlockType.WOOD_PLANKS, BlockType.WOOD_LOG, BlockType.SAND, BlockType.LEAVES);
         inventory = new Inventory();
         PlayerData data = client.playerData();
-        player = new Player(data.x(), data.y(), USERNAME);
+        player = new Player(data.x(), data.y(), playerName);
         PlayerSave.apply(data, player, hotbar, inventory);
         player.setDamageListener(amount -> {
             sounds.playHurt();
@@ -748,7 +787,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             LanClient client = null;
             String error = null;
             try {
-                client = LanClient.connect(host, port, USERNAME);
+                client = LanClient.connect(host, port, playerName);
             } catch (LanClient.ConnectionRejectedException exception) {
                 error = exception.getMessage();
             } catch (IOException | IllegalArgumentException exception) {
@@ -789,8 +828,6 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
         boolean showControls = player.isAlive() && !paused && !inventoryOpen && !chatOpen;
         if (showControls && cursorValid) {
-            int cursorTileX = World.tileIndex(viewCamera.worldX(cursorX));
-            int cursorTileY = World.tileIndex(viewCamera.worldY(cursorY));
             renderer.drawTileHighlight(viewCamera, cursorTileX, cursorTileY);
         }
 
@@ -802,10 +839,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             String lanStatus = lanClient != null ? "client (" + lanClient.hostName() + ")"
                     : lanServer != null ? "host port " + lanServer.port() : "offline";
             renderer.drawDebugOverlay(viewCamera, world, player, hotbar, fps,
-                    virtualWidth, virtualHeight, cursorValid,
-                    cursorValid ? World.tileIndex(viewCamera.worldX(cursorX)) : 0,
-                    cursorValid ? World.tileIndex(viewCamera.worldY(cursorY)) : 0,
-                    lanStatus);
+                    virtualWidth, virtualHeight, cursorValid, cursorTileX, cursorTileY, lanStatus);
         }
         if (!player.isAlive()) {
             renderer.drawDeathScreen(virtualWidth, virtualHeight);
@@ -843,14 +877,13 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         }
     }
 
-    /** Repeats PLACE/MINE actions at the cursor while their buttons are held. */
+    /** Repeats PLACE/MINE actions on the targeted tile while held. */
     private void handleActionButtons(long now) {
         if (activeButtons.contains(Hud.Button.PLACE)) {
             if (placeButtonLastNanos == 0L || now - placeButtonLastNanos >= REPEAT_NANOS) {
                 placeButtonLastNanos = now;
                 if (cursorValid) {
-                    placeBlockAt(World.tileIndex(viewCamera.worldX(cursorX)),
-                            World.tileIndex(viewCamera.worldY(cursorY)));
+                    placeBlockAt(cursorTileX, cursorTileY);
                 }
             }
         } else {
@@ -860,8 +893,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             if (mineButtonLastNanos == 0L || now - mineButtonLastNanos >= REPEAT_NANOS) {
                 mineButtonLastNanos = now;
                 if (cursorValid) {
-                    breakBlockAt(World.tileIndex(viewCamera.worldX(cursorX)),
-                            World.tileIndex(viewCamera.worldY(cursorY)));
+                    breakBlockAt(cursorTileX, cursorTileY);
                 }
             }
         } else {
@@ -871,19 +903,26 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     /** Turns long inventory slot presses into stack quick-moves. */
     private void handleInventoryPresses(long now) {
-        if (!inventoryOpen) {
+        if (!inventoryOpen || paused || chatOpen || player == null || !player.isAlive()) {
             return;
         }
-        for (InventoryPress press : inventoryPresses.values()) {
-            if (!press.acted && now - press.startNanos >= QUICK_MOVE_NANOS) {
-                press.acted = true;
-                if (drag == null) {
-                    if (press.fromInventory) {
-                        quickMoveFromInventory(press.index);
-                    } else {
-                        quickMoveFromHotbar(press.index);
-                    }
-                }
+        Iterator<IntMap.Entry<InventoryPress>> iterator = inventoryPresses.iterator();
+        while (iterator.hasNext()) {
+            InventoryPress press = iterator.next().value;
+            if (press.acted || now - press.startNanos < QUICK_MOVE_NANOS) {
+                continue;
+            }
+            if (drag != null) {
+                // Another finger is already carrying a stack: cancel this
+                // press rather than letting it quick-move after the drop.
+                iterator.remove();
+                continue;
+            }
+            press.acted = true;
+            if (press.fromInventory) {
+                quickMoveFromInventory(press.index);
+            } else {
+                quickMoveFromHotbar(press.index);
             }
         }
     }
@@ -1006,6 +1045,11 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             }
             return;
         }
+        if (drag.fromInventory == fromInventory && drag.index == index) {
+            // Dropped back on its own slot.
+            drag = null;
+            return;
+        }
         if (fromInventory) {
             dropToInventory(drag, index);
         } else {
@@ -1017,6 +1061,12 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     private void dropToInventory(Renderer.InventoryDrag drag, int targetIndex) {
         BlockType targetItem = inventory.item(targetIndex);
         int targetCount = inventory.count(targetIndex);
+        if (targetItem == drag.item
+                && targetCount + drag.count <= Inventory.MAX_STACK_SIZE) {
+            inventory.set(targetIndex, drag.item, targetCount + drag.count);
+            clearDragSource(drag);
+            return;
+        }
         if (drag.fromInventory) {
             inventory.set(drag.index, targetItem, targetCount);
         } else {
@@ -1028,12 +1078,26 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     private void dropToHotbar(Renderer.InventoryDrag drag, int targetIndex) {
         BlockType targetItem = hotbar.count(targetIndex) > 0 ? hotbar.item(targetIndex) : null;
         int targetCount = hotbar.count(targetIndex);
+        if (targetItem == drag.item
+                && targetCount + drag.count <= Hotbar.MAX_STACK_SIZE) {
+            hotbar.setItem(targetIndex, drag.item, targetCount + drag.count);
+            clearDragSource(drag);
+            return;
+        }
         if (drag.fromInventory) {
             inventory.set(drag.index, targetItem, targetCount);
         } else {
             hotbar.setItem(drag.index, targetItem, targetCount);
         }
         hotbar.setItem(targetIndex, drag.item, drag.count);
+    }
+
+    private void clearDragSource(Renderer.InventoryDrag drag) {
+        if (drag.fromInventory) {
+            inventory.set(drag.index, null, 0);
+        } else {
+            hotbar.setItem(drag.index, null, 0);
+        }
     }
 
     private void openInventory() {
@@ -1065,9 +1129,9 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         inventory = new Inventory();
 
         int spawnSurfaceY = World.surfaceY(0, metadata.flat());
-        player = new Player(0.0f, spawnSurfaceY * 16.0f - 16.0f, USERNAME);
-        PlayerData fallback = PlayerData.defaults(USERNAME, player.x(), player.y(), metadata.gameMode());
-        PlayerSave.apply(PlayerSave.load(entry.directory(), USERNAME, fallback),
+        player = new Player(0.0f, spawnSurfaceY * 16.0f - 16.0f, playerName);
+        PlayerData fallback = PlayerData.defaults(playerName, player.x(), player.y(), metadata.gameMode());
+        PlayerSave.apply(PlayerSave.load(entry.directory(), playerName, fallback),
                 player, hotbar, inventory);
         player.setDamageListener(amount -> {
             sounds.playHurt();
@@ -1130,6 +1194,12 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         activeButtons.clear();
         placeButtonLastNanos = 0L;
         mineButtonLastNanos = 0L;
+        cursorValid = false;
+        lastWPress = Double.NEGATIVE_INFINITY;
+        loadDragPointer = -1;
+        loadDragMoved = false;
+        pressedX = Float.NaN;
+        pressedY = Float.NaN;
     }
 
     // ---------------------------------------------------------------------
@@ -1140,6 +1210,11 @@ public class Main extends ApplicationAdapter implements InputProcessor {
     public boolean touchDown(int screenX, int screenY, int pointer, int button) {
         float vx = toVirtualX(screenX);
         float vy = toVirtualY(screenY);
+        pressedX = vx;
+        pressedY = vy;
+        if (state != State.PLAYING) {
+            haptics.buzz(6);
+        }
         switch (state) {
             case TITLE:
                 touchDownTitle(vx, vy);
@@ -1148,7 +1223,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
                 touchDownNewWorld(vx, vy);
                 break;
             case LOAD_WORLD:
-                touchDownLoadWorld(vx, vy);
+                touchDownLoadWorld(vx, vy, pointer);
                 break;
             case JOIN_LAN:
                 touchDownJoinLan(vx, vy);
@@ -1165,11 +1240,16 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     @Override
     public boolean touchUp(int screenX, int screenY, int pointer, int button) {
+        clearPressedPoint();
+        if (state == State.LOAD_WORLD) {
+            touchUpLoadWorld(toVirtualX(screenX), toVirtualY(screenY), pointer);
+            return true;
+        }
         if (state != State.PLAYING) {
             return true;
         }
         Hud.Button held = pointerButtons.remove(pointer);
-        if (held != null && held != Hud.Button.NONE) {
+        if (held != null && held != Hud.Button.NONE && !pointerButtons.containsValue(held, false)) {
             activeButtons.remove(held);
         }
 
@@ -1182,21 +1262,45 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         }
 
         InventoryPress inventoryPress = inventoryPresses.remove(pointer);
-        if (inventoryPress != null && !inventoryPress.acted && inventoryOpen) {
-            tapInventorySlot(inventoryPress.fromInventory, inventoryPress.index);
+        if (inventoryPress != null && inventoryOpen && !inventoryPress.acted) {
+            if (drag == null) {
+                tapInventorySlot(inventoryPress.fromInventory, inventoryPress.index);
+            } else {
+                float vx = toVirtualX(screenX);
+                float vy = toVirtualY(screenY);
+                int invIndex = InventoryMenu.inventorySlotAt(vx, vy, virtualWidth, virtualHeight);
+                int hotbarIndex = invIndex < 0
+                        ? InventoryMenu.hotbarSlotAt(vx, vy, virtualWidth, virtualHeight, hotbar.size())
+                        : -1;
+                if (invIndex >= 0) {
+                    tapInventorySlot(true, invIndex);
+                } else if (hotbarIndex >= 0) {
+                    tapInventorySlot(false, hotbarIndex);
+                }
+            }
         }
         return true;
+    }
+
+    private void clearPressedPoint() {
+        pressedX = Float.NaN;
+        pressedY = Float.NaN;
     }
 
     @Override
     public boolean touchCancelled(int screenX, int screenY, int pointer, int button) {
         // The system cancelled this pointer (e.g. palm rejection): release it
         // without triggering the quick-tap place action.
+        clearPressedPoint();
+        if (loadDragPointer == pointer) {
+            loadDragPointer = -1;
+            loadDragMoved = false;
+        }
         if (state != State.PLAYING) {
             return true;
         }
         Hud.Button held = pointerButtons.remove(pointer);
-        if (held != null) {
+        if (held != null && !pointerButtons.containsValue(held, false)) {
             activeButtons.remove(held);
         }
         worldPresses.remove(pointer);
@@ -1206,6 +1310,10 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     @Override
     public boolean touchDragged(int screenX, int screenY, int pointer) {
+        if (state == State.LOAD_WORLD) {
+            touchDragLoadWorld(toVirtualY(screenY), pointer);
+            return true;
+        }
         if (state != State.PLAYING) {
             return true;
         }
@@ -1222,8 +1330,11 @@ public class Main extends ApplicationAdapter implements InputProcessor {
                 case D: {
                     Hud.Button slid = hud.dpadButtonAt(vx, vy);
                     if (slid != Hud.Button.NONE && slid != held) {
-                        activeButtons.remove(held);
+                        if (!pointerButtons.containsValue(held, false)) {
+                            activeButtons.remove(held);
+                        }
                         pointerButtons.put(pointer, slid);
+                        activeButtons.add(slid);
                         if (slid == Hud.Button.W) {
                             onUpJustPressed();
                         }
@@ -1239,8 +1350,8 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         if (press != null) {
             press.tileX = World.tileIndex(viewCamera.worldX(vx));
             press.tileY = World.tileIndex(viewCamera.worldY(vy));
-            cursorX = vx;
-            cursorY = vy;
+            cursorTileX = press.tileX;
+            cursorTileY = press.tileY;
         }
 
         InventoryPress inventoryPress = inventoryPresses.get(pointer);
@@ -1283,6 +1394,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
                         break;
                     case 3:
                         settingsFrom = State.TITLE;
+                        settingsHint = "";
                         state = State.SETTINGS;
                         break;
                     case 4:
@@ -1402,7 +1514,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         startWorld(entry);
     }
 
-    private void touchDownLoadWorld(float vx, float vy) {
+    private void touchDownLoadWorld(float vx, float vy, int pointer) {
         int w = virtualWidth;
         int h = virtualHeight;
         if (loadWorldScreen.isConfirmingDelete()) {
@@ -1415,6 +1527,44 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             }
             return;
         }
+        if (Renderer.contains(vx, vy, LoadWorldScreen.backX(w), LoadWorldScreen.backY(h),
+                LoadWorldScreen.BUTTON_WIDTH, LoadWorldScreen.BUTTON_HEIGHT)) {
+            state = State.TITLE;
+            return;
+        }
+        // Defer list interactions to touchUp so a vertical swipe scrolls
+        // instead of immediately opening the world under the finger.
+        loadDragPointer = pointer;
+        loadDragStartY = vy;
+        loadDragStartOffset = loadWorldScreen.scrollOffset();
+        loadDragMoved = false;
+    }
+
+    private void touchDragLoadWorld(float vy, int pointer) {
+        if (loadDragPointer != pointer || loadWorldScreen.isConfirmingDelete()) {
+            return;
+        }
+        float deltaY = vy - loadDragStartY;
+        if (!loadDragMoved && Math.abs(deltaY) < 10.0f) {
+            return;
+        }
+        loadDragMoved = true;
+        int rows = Math.round(-deltaY / (LoadWorldScreen.ROW_HEIGHT + LoadWorldScreen.ROW_GAP));
+        loadWorldScreen.setScrollOffset(loadDragStartOffset + rows);
+    }
+
+    private void touchUpLoadWorld(float vx, float vy, int pointer) {
+        if (loadDragPointer != pointer) {
+            return;
+        }
+        boolean moved = loadDragMoved;
+        loadDragPointer = -1;
+        loadDragMoved = false;
+        if (moved || loadWorldScreen.isConfirmingDelete()) {
+            return;
+        }
+        int w = virtualWidth;
+        int h = virtualHeight;
         int deleteRow = loadWorldScreen.deleteButtonAt(vx, vy, w, h);
         if (deleteRow >= 0) {
             WorldStore.WorldEntry world = loadWorldScreen.worldAt(deleteRow);
@@ -1427,13 +1577,9 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         if (row >= 0) {
             WorldStore.WorldEntry world = loadWorldScreen.worldAt(row);
             if (world != null) {
+                loadWorldScreen.select(loadWorldScreen.scrollOffset() + row);
                 startWorld(world);
             }
-            return;
-        }
-        if (Renderer.contains(vx, vy, LoadWorldScreen.backX(w), LoadWorldScreen.backY(h),
-                LoadWorldScreen.BUTTON_WIDTH, LoadWorldScreen.BUTTON_HEIGHT)) {
-            state = State.TITLE;
         }
     }
 
@@ -1453,19 +1599,49 @@ public class Main extends ApplicationAdapter implements InputProcessor {
         int w = virtualWidth;
         int h = virtualHeight;
         float volumeY = SettingsMenu.volumeY(h);
-        if (Renderer.contains(vx, vy, SettingsMenu.buttonX(w), volumeY, 60, SettingsMenu.BUTTON_HEIGHT)) {
+        if (Renderer.contains(vx, vy, SettingsMenu.buttonX(w), volumeY,
+                SettingsMenu.VOLUME_BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT)) {
             sounds.changeVolume(-10);
             return;
         }
-        if (Renderer.contains(vx, vy, SettingsMenu.buttonX(w) + SettingsMenu.BUTTON_WIDTH - 60, volumeY,
-                60, SettingsMenu.BUTTON_HEIGHT)) {
+        if (Renderer.contains(vx, vy,
+                SettingsMenu.buttonX(w) + SettingsMenu.BUTTON_WIDTH - SettingsMenu.VOLUME_BUTTON_WIDTH,
+                volumeY, SettingsMenu.VOLUME_BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT)) {
             sounds.changeVolume(10);
+            return;
+        }
+        if (Renderer.contains(vx, vy, SettingsMenu.buttonX(w), SettingsMenu.playerNameY(h),
+                SettingsMenu.BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT)) {
+            promptForPlayerName();
             return;
         }
         if (Renderer.contains(vx, vy, SettingsMenu.buttonX(w), SettingsMenu.backY(h),
                 SettingsMenu.BUTTON_WIDTH, SettingsMenu.BUTTON_HEIGHT)) {
             state = settingsFrom == State.PLAYING ? State.PLAYING : State.TITLE;
         }
+    }
+
+    /** Opens the native text-input dialog for the local player's display name. */
+    private void promptForPlayerName() {
+        Gdx.input.getTextInput(new TextInputListener() {
+            @Override
+            public void input(String text) {
+                if (state != State.SETTINGS) {
+                    return;
+                }
+                if (!PlayerPreferences.validName(text)) {
+                    settingsHint = "Name must be 3-20 characters long";
+                    return;
+                }
+                playerName = text.trim();
+                PlayerPreferences.saveName(playerName);
+                settingsHint = "Name saved: " + playerName;
+            }
+
+            @Override
+            public void canceled() {
+            }
+        }, "Player Name", playerName, "3-20 characters");
     }
 
     private void touchDownPlaying(float vx, float vy, int pointer, int button) {
@@ -1490,6 +1666,7 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             } else if (Renderer.contains(vx, vy, PauseMenu.settingsX(virtualWidth), PauseMenu.settingsY(virtualHeight),
                     PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT)) {
                 settingsFrom = State.PLAYING;
+                settingsHint = "";
                 state = State.SETTINGS;
             } else if (Renderer.contains(vx, vy, PauseMenu.lanX(virtualWidth), PauseMenu.lanY(virtualHeight),
                     PauseMenu.BUTTON_WIDTH, PauseMenu.BUTTON_HEIGHT)) {
@@ -1534,11 +1711,13 @@ public class Main extends ApplicationAdapter implements InputProcessor {
             return;
         }
 
-        // Otherwise this is a world interaction at the tapped tile.
+        // Otherwise this is a world interaction at the tapped tile. Keep the
+        // tile itself as the target so walking does not slide the highlight
+        // and PLACE/MINE repeats across the world.
         int tileX = World.tileIndex(viewCamera.worldX(vx));
         int tileY = World.tileIndex(viewCamera.worldY(vy));
-        cursorX = vx;
-        cursorY = vy;
+        cursorTileX = tileX;
+        cursorTileY = tileY;
         cursorValid = true;
         if (button == 1) {
             // Desktop convenience: right click breaks immediately.
@@ -1697,8 +1876,41 @@ public class Main extends ApplicationAdapter implements InputProcessor {
                 }
                 return false;
             case LOAD_WORLD:
+                if (loadWorldScreen.isConfirmingDelete()) {
+                    if (keycode == Input.Keys.ESCAPE || keycode == Input.Keys.BACK) {
+                        loadWorldScreen.cancelDelete();
+                        return true;
+                    }
+                    if (keycode == Input.Keys.ENTER) {
+                        deletePendingWorld();
+                        return true;
+                    }
+                    return false;
+                }
                 if (keycode == Input.Keys.ESCAPE || keycode == Input.Keys.BACK) {
                     state = State.TITLE;
+                    return true;
+                }
+                if (keycode == Input.Keys.DOWN) {
+                    loadWorldScreen.selectNext();
+                    return true;
+                }
+                if (keycode == Input.Keys.UP) {
+                    loadWorldScreen.selectPrevious();
+                    return true;
+                }
+                if (keycode == Input.Keys.ENTER) {
+                    WorldStore.WorldEntry selected = loadWorldScreen.selectedWorld();
+                    if (selected != null) {
+                        startWorld(selected);
+                    }
+                    return true;
+                }
+                if (keycode == Input.Keys.DEL || keycode == Input.Keys.FORWARD_DEL) {
+                    WorldStore.WorldEntry selected = loadWorldScreen.selectedWorld();
+                    if (selected != null) {
+                        loadWorldScreen.requestDelete(selected);
+                    }
                     return true;
                 }
                 return false;
@@ -1740,6 +1952,10 @@ public class Main extends ApplicationAdapter implements InputProcessor {
 
     @Override
     public boolean scrolled(float amountX, float amountY) {
+        if (state == State.LOAD_WORLD && !loadWorldScreen.isConfirmingDelete()) {
+            loadWorldScreen.addScroll(-amountY);
+            return true;
+        }
         return false;
     }
 
